@@ -19,7 +19,8 @@
 #
 ################################################################################
 #
-# Run Claude Code or OpenCode in an isolated Docker container.
+# Run Claude Code, OpenCode, Codex, Antigravity or Polytoken in an isolated
+# Docker container.
 # Usage: codebox [OPTIONS] [DIR] [-- ARGS...]
 #
 # Options:
@@ -50,6 +51,8 @@
 #   --opencode           Use OpenCode 2 (opencode.ai) instead of Claude Code
 #   --codex              Use OpenAI Codex (chatgpt.com/codex) instead of Claude
 #   --polytoken          Use Polytoken (polytoken.dev) instead of Claude Code
+#   --antigravity, --agy Use the Google Antigravity CLI (agy) instead of Claude
+#                        Code (see Antigravity below)
 #   --tailscale         Put the container on your tailnet through a Tailscale
 #                        sidecar container (see Tailscale below)
 #   --serve PORT         With --tailscale, make PORT in the container reachable
@@ -60,7 +63,7 @@
 #   --init               Generate a Dockerfile.codebox template in DIR
 #   -h, --help           Show this help
 #
-# --opencode, --codex and --polytoken are mutually exclusive.
+# --opencode, --codex, --polytoken and --antigravity are mutually exclusive.
 #
 # Codex sandbox: Codex normally sandboxes the commands it runs (bubblewrap /
 #   Landlock), which needs an unprivileged user namespace and cannot work
@@ -69,8 +72,18 @@
 #   inner sandbox (approval prompts stay on). Pass your own -s/--sandbox,
 #   --full-auto, or --dangerously-bypass-approvals-and-sandbox to override.
 #
+# Antigravity: agy keeps its Google login in the OS keyring, which the
+#   container does not have, so a login made inside the container may not be
+#   kept between runs. To use a Gemini API key instead, set GEMINI_API_KEY and
+#   put "modelProvider": "gemini" in ~/.gemini/antigravity-cli/settings.json.
+#   agy's own terminal sandbox needs user namespaces, which the container
+#   blocks, so agy runs commands without it (agy falls back by itself). agy
+#   updates itself, but the container user cannot replace the binary that was
+#   installed at build time, so run codebox -r to get a newer agy.
+#
 # DIR defaults to the current working directory.
-# ARGS are passed through to `claude`, `opencode`, `codex`, or `polytoken`.
+# ARGS are passed through to `claude`, `opencode`, `codex`, `polytoken` or
+# `agy`.
 #
 # Credential mounts (default):
 #   Claude Code: ~/.claude and ~/.claude.json mounted read-write.
@@ -79,14 +92,19 @@
 #   Codex:       ~/.codex mounted read-write.
 #   Polytoken:   ~/.config/polytoken and ~/.local/share/polytoken (provider
 #                logins, sessions, logs) mounted read-write.
+#   Antigravity: ~/.gemini/antigravity-cli and ~/.gemini/config mounted
+#                read-write (not the rest of ~/.gemini, which also holds
+#                Gemini CLI logins).
 #   With --no-credentials a dedicated sandbox config dir is mounted instead of
 #   the host's real one (~/.claude-codebox / ~/.config/opencode-codebox and
 #   ~/.local/share/opencode-codebox / ~/.codex-codebox /
-#   ~/.config/polytoken-codebox and ~/.local/share/polytoken-codebox), so no
+#   ~/.config/polytoken-codebox and ~/.local/share/polytoken-codebox /
+#   ~/.gemini-codebox), so no
 #   host login state, host-executed hooks, CLAUDE.md or memory are exposed.
 #   To authenticate in that case, log
 #   in inside the container (the login is kept in the sandbox config dir), or
-#   set ANTHROPIC_API_KEY (OPENAI_API_KEY for Codex). For a Claude
+#   set ANTHROPIC_API_KEY (OPENAI_API_KEY for Codex, GEMINI_API_KEY for
+#   Antigravity, see Antigravity above). For a Claude
 #   subscription without logging in, create a token on the host with
 #   `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN, e.g. in the
 #   user-wide env file (see Environment). Polytoken reads API keys from the variables its provider
@@ -106,8 +124,8 @@
 #   stderr, and codebox exits with the agent's exit status. Ctrl-Z job control
 #   is off. codebox adds no agent flags, so pass the agent's own
 #   non-interactive command or flag, e.g. `codebox --headless DIR -- -p "PROMPT"`
-#   for Claude Code, `-- exec "PROMPT"` for Codex or `-- run "PROMPT"` for
-#   OpenCode. Nobody can answer permission prompts, so also pass the agent's
+#   for Claude Code, `-- exec "PROMPT"` for Codex, `-- run "PROMPT"` for
+#   OpenCode or `-- -p "PROMPT"` for Antigravity. Nobody can answer permission prompts, so also pass the agent's
 #   permission flags (e.g. --allowedTools or --dangerously-skip-permissions)
 #   when the task needs them. A Dockerfile.codebox or .env.codebox that has
 #   not been trusted needs --trust.
@@ -210,6 +228,7 @@ NO_USER_CONFIG=false
 USE_OPENCODE=false
 USE_CODEX=false
 USE_POLYTOKEN=false
+USE_ANTIGRAVITY=false
 TRUST=false
 ALLOW_HOME=false
 USE_TAILSCALE=false
@@ -250,6 +269,7 @@ while [[ $# -gt 0 ]]; do
         --opencode)          USE_OPENCODE=true; shift ;;
         --codex)             USE_CODEX=true; shift ;;
         --polytoken)         USE_POLYTOKEN=true; shift ;;
+        --antigravity|--agy) USE_ANTIGRAVITY=true; shift ;;
         --tailscale)         USE_TAILSCALE=true; shift ;;
         --serve)             [[ $# -gt 1 ]] || { echo "error: --serve requires a PORT argument" >&2; exit 1; }
                              SERVE_PORT="$2"; shift 2 ;;
@@ -305,11 +325,11 @@ guard_home() {
 guard_home "$TARGET_DIR"
 
 _agents=0
-for _flag in "$USE_OPENCODE" "$USE_CODEX" "$USE_POLYTOKEN"; do
+for _flag in "$USE_OPENCODE" "$USE_CODEX" "$USE_POLYTOKEN" "$USE_ANTIGRAVITY"; do
     $_flag && _agents=$((_agents + 1))
 done
 if (( _agents > 1 )); then
-    echo "error: --opencode, --codex and --polytoken are mutually exclusive" >&2
+    echo "error: --opencode, --codex, --polytoken and --antigravity are mutually exclusive" >&2
     exit 1
 fi
 unset _agents _flag
@@ -337,6 +357,9 @@ elif $USE_CODEX; then
 elif $USE_POLYTOKEN; then
     IMAGE_NAME="codebox-polytoken"
     TOOL="polytoken"
+elif $USE_ANTIGRAVITY; then
+    IMAGE_NAME="codebox-antigravity"
+    TOOL="agy"
 fi
 
 # If a non-default base image is requested, derive a unique image name so the
@@ -370,7 +393,8 @@ if [[ "$ACTION" == "init" ]]; then
 # pre-install system packages, language runtimes, and project deps.
 #
 # No FROM line is needed: codebox prepends one naming the right codebox base
-# image (codebox, codebox-opencode, codebox-codex or codebox-polytoken). To
+# image (codebox, codebox-opencode, codebox-codex, codebox-polytoken or
+# codebox-antigravity). To
 # start from another image instead, add a FROM line (e.g. FROM ubuntu:24.04)
 # and codebox will install the AI tool on top automatically.
 #
@@ -479,7 +503,7 @@ $NO_CACHE && CACHE_ARG=(--no-cache)
 
 # Build base image if missing or rebuild requested
 BASE_IMAGE_NAME="${IMAGE_NAME}${BASE_TAG_SUFFIX}"
-if ! $USE_OPENCODE && ! $USE_CODEX && ! $USE_POLYTOKEN && { $REBUILD || ! docker image inspect "$BASE_IMAGE_NAME" &>/dev/null; }; then
+if ! $USE_OPENCODE && ! $USE_CODEX && ! $USE_POLYTOKEN && ! $USE_ANTIGRAVITY && { $REBUILD || ! docker image inspect "$BASE_IMAGE_NAME" &>/dev/null; }; then
     echo "Building $BASE_IMAGE_NAME..." >&2
     docker build "${CACHE_ARG[@]}" \
         --build-arg "BASE_IMAGE=$BASE_IMAGE" \
@@ -592,6 +616,36 @@ ENTRYPOINT ["polytoken"]
 DOCKERFILE
 fi
 
+# The container runs as the host user, so ~/.gemini is created world-writable.
+# Otherwise Docker creates it as root when it mounts ~/.gemini/antigravity-cli
+# and ~/.gemini/config, and agy cannot write the rest of its state there. The
+# agy binary is installed as root at build time, so agy cannot update itself;
+# `codebox -r` installs a newer one.
+if $USE_ANTIGRAVITY && { $REBUILD || ! docker image inspect "$BASE_IMAGE_NAME" &>/dev/null; }; then
+    echo "Building $BASE_IMAGE_NAME..." >&2
+    docker build "${CACHE_ARG[@]}" \
+        --build-arg "BASE_IMAGE=$BASE_IMAGE" \
+        -t "$BASE_IMAGE_NAME" - <<'DOCKERFILE'
+ARG BASE_IMAGE=debian:trixie-slim
+FROM ${BASE_IMAGE}
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl \
+        git \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /home/sandbox/.gemini /home/sandbox/.cache \
+    && chmod 777 /home/sandbox /home/sandbox/.gemini /home/sandbox/.cache
+
+ENV HOME=/home/sandbox
+ENV PATH="/home/sandbox/.local/bin:$PATH"
+
+RUN curl -fsSL https://antigravity.google/cli/install.sh | bash
+
+ENTRYPOINT ["agy"]
+DOCKERFILE
+fi
+
 # Check for a project-specific Dockerfile (opt-out via --no-dockerfile)
 PROJECT_DOCKERFILE="$TARGET_DIR/Dockerfile.codebox"
 RUN_IMAGE="$BASE_IMAGE_NAME"
@@ -607,7 +661,7 @@ if ! $NO_DOCKERFILE && [[ -f "$PROJECT_DOCKERFILE" ]]; then
         "$PROJECT_DOCKERFILE")"
     if ! $FROM_EXPLICIT && [[ -n "$_df_from" ]] \
             && [[ "$_df_from" != "codebox" && "$_df_from" != "codebox-opencode" && "$_df_from" != "codebox-codex" \
-                  && "$_df_from" != "codebox-polytoken" ]]; then
+                  && "$_df_from" != "codebox-polytoken" && "$_df_from" != "codebox-antigravity" ]]; then
         BASE_IMAGE="$_df_from"
         BASE_TAG_SUFFIX="$(printf '%s' "$BASE_IMAGE" | sha256sum | cut -c1-12)"
         BASE_TAG_SUFFIX="--base-${BASE_TAG_SUFFIX}"
@@ -684,6 +738,28 @@ ENV POLYTOKEN_SKIP_UPDATE_CHECK=1
 RUN curl -fsS https://get.polytoken.dev | bash
 
 ENTRYPOINT ["polytoken"]
+DOCKERFILE
+            elif $USE_ANTIGRAVITY; then
+                docker build "${CACHE_ARG[@]}" \
+                    --build-arg "BASE_IMAGE=$BASE_IMAGE" \
+                    -t "$BASE_IMAGE_NAME" - <<'DOCKERFILE'
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl \
+        git \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /home/sandbox/.gemini /home/sandbox/.cache \
+    && chmod 777 /home/sandbox /home/sandbox/.gemini /home/sandbox/.cache
+
+ENV HOME=/home/sandbox
+ENV PATH="/home/sandbox/.local/bin:$PATH"
+
+RUN curl -fsSL https://antigravity.google/cli/install.sh | bash
+
+ENTRYPOINT ["agy"]
 DOCKERFILE
             else
                 docker build "${CACHE_ARG[@]}" \
@@ -829,6 +905,8 @@ elif $USE_POLYTOKEN; then
     # TERM and COLORTERM, but `docker run -t` sets TERM=xterm, so pass the
     # host's values through.
     ENV_VARS=(ANTHROPIC_API_KEY OPENAI_API_KEY TERM COLORTERM)
+elif $USE_ANTIGRAVITY; then
+    ENV_VARS=(GEMINI_API_KEY GOOGLE_GEMINI_BASE_URL)
 else
     ENV_VARS=(ANTHROPIC_API_KEY ANTHROPIC_BASE_URL)
     if ! $USE_OPENCODE; then
@@ -862,7 +940,8 @@ TS_AUTH_KEY_SRC="your environment"
 TS_EXTRA_ARGS_VALUE="${TS_EXTRA_ARGS:-}"
 ENV_BLOCKLIST=(ANTHROPIC_API_KEY ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR OPENAI_API_KEY OPENAI_BASE_URL CODEX_HOME
     POLYTOKEN_CONFIG_PATH POLYTOKEN_DATA_PATH POLYTOKEN_CACHE_PATH POLYTOKEN_DAEMON_CREDENTIAL_FILE
-    POLYTOKEN_OUTPOST_URL POLYTOKEN_OUTPOST_TOKEN XDG_CONFIG_HOME XDG_DATA_HOME TS_EXTRA_ARGS)
+    POLYTOKEN_OUTPOST_URL POLYTOKEN_OUTPOST_TOKEN GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GEMINI_BASE_URL
+    GOOGLE_APPLICATION_CREDENTIALS XDG_CONFIG_HOME XDG_DATA_HOME TS_EXTRA_ARGS)
 load_env_file() {
     local env_file="$1" use_blocklist="$2" label="$3"
     local key value blocked b m mounts
@@ -979,6 +1058,19 @@ elif $USE_POLYTOKEN; then
     mkdir -p "$POLYTOKEN_CONFIG_HOST_DIR" "$POLYTOKEN_DATA_HOST_DIR"
     CRED_MOUNTS=(-v "$POLYTOKEN_CONFIG_HOST_DIR:/home/sandbox/.config/polytoken"
                  -v "$POLYTOKEN_DATA_HOST_DIR:/home/sandbox/.local/share/polytoken")
+elif $USE_ANTIGRAVITY; then
+    # agy keeps its settings (permissions, model provider) and conversations in
+    # ~/.gemini/antigravity-cli, and MCP servers and ADC settings in
+    # ~/.gemini/config. The rest of ~/.gemini belongs to other Google tools
+    # (Gemini CLI keeps its OAuth tokens there), so only these two are mounted.
+    if $NO_CREDS; then
+        AGY_HOST_ROOT="${HOME}/.gemini-codebox"
+    else
+        AGY_HOST_ROOT="${HOME}/.gemini"
+    fi
+    mkdir -p "$AGY_HOST_ROOT/antigravity-cli" "$AGY_HOST_ROOT/config"
+    CRED_MOUNTS=(-v "$AGY_HOST_ROOT/antigravity-cli:/home/sandbox/.gemini/antigravity-cli"
+                 -v "$AGY_HOST_ROOT/config:/home/sandbox/.gemini/config")
 else
     if $NO_CREDS; then
         CLAUDE_HOST_DIR="${HOME}/.claude-codebox"
