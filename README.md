@@ -129,7 +129,7 @@ The Polytoken binary in the image belongs to root, so `polytoken update` cannot 
 
 ### Antigravity
 
-The Antigravity CLI keeps its Google login in the OS keyring (the Secret Service on Linux). The container has no keyring, so a login made inside the container may not be kept between runs. To use a Gemini API key instead, set `GEMINI_API_KEY` and add `"modelProvider": "gemini"` to `~/.gemini/antigravity-cli/settings.json` (`~/.gemini-codebox/antigravity-cli/settings.json` with `--no-credentials`). agy ignores `GEMINI_API_KEY` unless `modelProvider` is set.
+The container has no OS keyring, so the Antigravity CLI saves its Google login in `~/.gemini/antigravity-cli/antigravity-oauth-token`. That directory is mounted, so the login is kept between runs. To use a Gemini API key instead, set `GEMINI_API_KEY` and add `"modelProvider": "gemini"` to `~/.gemini/antigravity-cli/settings.json` (`~/.gemini-codebox/antigravity-cli/settings.json` with `--no-credentials`). agy ignores `GEMINI_API_KEY` unless `modelProvider` is set.
 
 agy can run commands in its own terminal sandbox, which uses Linux namespaces. codebox's container does not allow unprivileged user namespaces, so agy runs commands without its sandbox, and its `auto` agent mode is not offered. agy does this by itself, so codebox adds no flags. In headless mode, pass `-p "PROMPT"`, and `--dangerously-skip-permissions` when the task needs to edit files or run commands.
 

@@ -72,10 +72,11 @@
 #   inner sandbox (approval prompts stay on). Pass your own -s/--sandbox,
 #   --full-auto, or --dangerously-bypass-approvals-and-sandbox to override.
 #
-# Antigravity: agy keeps its Google login in the OS keyring, which the
-#   container does not have, so a login made inside the container may not be
-#   kept between runs. To use a Gemini API key instead, set GEMINI_API_KEY and
-#   put "modelProvider": "gemini" in ~/.gemini/antigravity-cli/settings.json.
+# Antigravity: the container has no OS keyring, so agy saves its Google login
+#   in ~/.gemini/antigravity-cli/antigravity-oauth-token, which is mounted, and
+#   the login is kept between runs. To use a Gemini API key instead, set
+#   GEMINI_API_KEY and put "modelProvider": "gemini" in
+#   ~/.gemini/antigravity-cli/settings.json.
 #   agy's own terminal sandbox needs user namespaces, which the container
 #   blocks, so agy runs commands without it (agy falls back by itself). agy
 #   updates itself, but the container user cannot replace the binary that was
