@@ -31,6 +31,9 @@
 #                        bash, and ca-certificates available.
 #   --no-credentials     Mount a separate sandbox config directory instead of
 #                        your real one (see Credential mounts)
+#   --profile NAME       Mount the config directory of profile NAME instead
+#                        of your real one, e.g. ~/.claude-NAME, and read
+#                        ~/.config/codebox/env.NAME (see Profiles below)
 #   --mount HOST:CONTAINER
 #                        Additional bind mount (can be repeated; also reads
 #                        CODEBOX_MOUNTS from .env.codebox). As a shorthand,
@@ -41,7 +44,8 @@
 #   --no-dockerfile      Ignore the directory's Dockerfile.codebox and run the
 #                        base image instead
 #   --no-user-config     Do not read the user-wide env file
-#                        (~/.config/codebox/env; see Environment)
+#                        (~/.config/codebox/env) or the profile's env file
+#                        (see Environment)
 #   --trust             Trust this directory's Dockerfile.codebox and
 #                        .env.codebox without prompting (needed for
 #                        non-interactive use)
@@ -110,6 +114,23 @@
 #   `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN, e.g. in the
 #   user-wide env file (see Environment). Polytoken reads API keys from the variables its provider
 #   config names, so put those in the user-wide env file (see Environment).
+#
+# Profiles: --profile NAME keeps a separate login for each account, e.g. a
+#   work login in profile "work" and a personal login in your real config
+#   directory. Profile NAME mounts ~/.claude-NAME / ~/.config/opencode-NAME and
+#   ~/.local/share/opencode-NAME / ~/.codex-NAME / ~/.config/polytoken-NAME and
+#   ~/.local/share/polytoken-NAME / ~/.gemini-NAME in place of the real
+#   directory, and creates it on first use. Log in inside the container once
+#   and the login is kept there. For Claude Code, codebox sets
+#   CLAUDE_CONFIG_DIR so that .claude.json is kept in ~/.claude-NAME as well,
+#   so `CLAUDE_CONFIG_DIR=~/.claude-NAME claude` uses the same profile on the
+#   host. If ~/.config/codebox/env.NAME exists, it is read after the
+#   user-wide env file, so it can set the profile's own API key or
+#   CLAUDE_CODE_OAUTH_TOKEN and override the user-wide file's values. API
+#   keys in your shell environment are still forwarded, and an API key or
+#   token takes precedence over a login. --profile default is the same as no
+#   --profile. NAME may contain letters, digits, '.', '_' and '-'. --profile
+#   and --no-credentials are mutually exclusive.
 #
 # Git config: ~/.gitconfig is mounted read-only into the container so that git
 #   operations (commit, etc.) use your host identity. Use --no-gitconfig to skip.
@@ -223,6 +244,7 @@ IMAGE_NAME="codebox"
 REBUILD=false
 NO_CACHE=false
 NO_CREDS=false
+PROFILE=""
 NO_GITCONFIG=false
 NO_DOCKERFILE=false
 NO_USER_CONFIG=false
@@ -260,6 +282,8 @@ while [[ $# -gt 0 ]]; do
         --from)              [[ $# -gt 1 ]] || { echo "error: --from requires an argument" >&2; exit 1; }
                              BASE_IMAGE="$2"; FROM_EXPLICIT=true; shift 2 ;;
         --no-credentials)    NO_CREDS=true; shift ;;
+        --profile)           [[ $# -gt 1 ]] || { echo "error: --profile requires a NAME argument" >&2; exit 1; }
+                             PROFILE="$2"; shift 2 ;;
         --no-gitconfig)      NO_GITCONFIG=true; shift ;;
         --no-dockerfile)     NO_DOCKERFILE=true; shift ;;
         --no-user-config)    NO_USER_CONFIG=true; shift ;;
@@ -334,6 +358,18 @@ if (( _agents > 1 )); then
     exit 1
 fi
 unset _agents _flag
+
+# The profile name becomes part of host paths, so it may not contain '/' or
+# start with '.'.
+[[ "$PROFILE" != "default" ]] || PROFILE=""
+if [[ -n "$PROFILE" && ! "$PROFILE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    echo "error: --profile: invalid name '$PROFILE' (use letters, digits, '.', '_' and '-')" >&2
+    exit 1
+fi
+if [[ -n "$PROFILE" ]] && $NO_CREDS; then
+    echo "error: --profile and --no-credentials are mutually exclusive" >&2
+    exit 1
+fi
 
 if [[ -n "$SERVE_PORT" ]] && ! $USE_TAILSCALE; then
     echo "error: --serve requires --tailscale" >&2
@@ -446,6 +482,7 @@ TRUST_STORE="${XDG_CONFIG_HOME:-$HOME/.config}/codebox/trusted"
 # User-wide environment file, loaded before the project's .env.codebox. It is
 # the user's own file, so it needs no trust prompt.
 USER_ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/codebox/env"
+PROFILE_ENV_FILE="${PROFILE:+$USER_ENV_FILE.$PROFILE}"
 require_trust() {
     local file="$1" desc="$2" key
     key="$(sha256sum "$file" | cut -d' ' -f1)  ${TARGET_DIR}"
@@ -999,6 +1036,9 @@ load_env_file() {
 if ! $NO_USER_CONFIG && [[ -f "$USER_ENV_FILE" ]]; then
     load_env_file "$USER_ENV_FILE" false "$USER_ENV_FILE"
 fi
+if ! $NO_USER_CONFIG && [[ -n "$PROFILE_ENV_FILE" && -f "$PROFILE_ENV_FILE" ]]; then
+    load_env_file "$PROFILE_ENV_FILE" false "$PROFILE_ENV_FILE"
+fi
 if [[ -f "$TARGET_DIR/.env.codebox" ]]; then
     load_env_file "$TARGET_DIR/.env.codebox" true ".env.codebox"
 fi
@@ -1017,12 +1057,18 @@ done
 # persistence for the sandbox without exposing host login state or letting the
 # sandbox write host-executed hooks. Auth is then a login made inside the
 # sandbox, ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`).
+#
+# --profile NAME works the same way with the suffix -NAME in place of
+# -codebox, so that each profile keeps its own login.
+if [[ -n "$PROFILE" ]]; then
+    CRED_SUFFIX="-$PROFILE"
+elif $NO_CREDS; then
+    CRED_SUFFIX="-codebox"
+else
+    CRED_SUFFIX=""
+fi
 if $USE_CODEX; then
-    if $NO_CREDS; then
-        CODEX_CONFIG_HOST_DIR="${HOME}/.codex-codebox"
-    else
-        CODEX_CONFIG_HOST_DIR="${HOME}/.codex"
-    fi
+    CODEX_CONFIG_HOST_DIR="${HOME}/.codex${CRED_SUFFIX}"
     mkdir -p "$CODEX_CONFIG_HOST_DIR"
     # Codex installs its own binary under /home/sandbox/.codex (the codex on
     # PATH symlinks into .codex/packages), so we cannot mount the host's
@@ -1035,13 +1081,8 @@ elif $USE_OPENCODE; then
     # OpenCode 2 keeps settings in the config dir, and provider logins (API
     # keys, OAuth tokens) in a SQLite database in the data dir alongside
     # sessions and logs, so both are mounted.
-    if $NO_CREDS; then
-        OPENCODE_CONFIG_HOST_DIR="${HOME}/.config/opencode-codebox"
-        OPENCODE_DATA_HOST_DIR="${HOME}/.local/share/opencode-codebox"
-    else
-        OPENCODE_CONFIG_HOST_DIR="${HOME}/.config/opencode"
-        OPENCODE_DATA_HOST_DIR="${HOME}/.local/share/opencode"
-    fi
+    OPENCODE_CONFIG_HOST_DIR="${HOME}/.config/opencode${CRED_SUFFIX}"
+    OPENCODE_DATA_HOST_DIR="${HOME}/.local/share/opencode${CRED_SUFFIX}"
     mkdir -p "$OPENCODE_CONFIG_HOST_DIR" "$OPENCODE_DATA_HOST_DIR"
     CRED_MOUNTS=(-v "$OPENCODE_CONFIG_HOST_DIR:/home/sandbox/.config/opencode"
                  -v "$OPENCODE_DATA_HOST_DIR:/home/sandbox/.local/share/opencode")
@@ -1049,13 +1090,8 @@ elif $USE_POLYTOKEN; then
     # Polytoken keeps its settings in the config dir, and provider logins
     # (OAuth tokens) in the data dir alongside sessions and logs, so both are
     # mounted. Its cache only holds model catalogs, which it fetches again.
-    if $NO_CREDS; then
-        POLYTOKEN_CONFIG_HOST_DIR="${HOME}/.config/polytoken-codebox"
-        POLYTOKEN_DATA_HOST_DIR="${HOME}/.local/share/polytoken-codebox"
-    else
-        POLYTOKEN_CONFIG_HOST_DIR="${HOME}/.config/polytoken"
-        POLYTOKEN_DATA_HOST_DIR="${HOME}/.local/share/polytoken"
-    fi
+    POLYTOKEN_CONFIG_HOST_DIR="${HOME}/.config/polytoken${CRED_SUFFIX}"
+    POLYTOKEN_DATA_HOST_DIR="${HOME}/.local/share/polytoken${CRED_SUFFIX}"
     mkdir -p "$POLYTOKEN_CONFIG_HOST_DIR" "$POLYTOKEN_DATA_HOST_DIR"
     CRED_MOUNTS=(-v "$POLYTOKEN_CONFIG_HOST_DIR:/home/sandbox/.config/polytoken"
                  -v "$POLYTOKEN_DATA_HOST_DIR:/home/sandbox/.local/share/polytoken")
@@ -1064,23 +1100,22 @@ elif $USE_ANTIGRAVITY; then
     # ~/.gemini/antigravity-cli, and MCP servers and ADC settings in
     # ~/.gemini/config. The rest of ~/.gemini belongs to other Google tools
     # (Gemini CLI keeps its OAuth tokens there), so only these two are mounted.
-    if $NO_CREDS; then
-        AGY_HOST_ROOT="${HOME}/.gemini-codebox"
-    else
-        AGY_HOST_ROOT="${HOME}/.gemini"
-    fi
+    AGY_HOST_ROOT="${HOME}/.gemini${CRED_SUFFIX}"
     mkdir -p "$AGY_HOST_ROOT/antigravity-cli" "$AGY_HOST_ROOT/config"
     CRED_MOUNTS=(-v "$AGY_HOST_ROOT/antigravity-cli:/home/sandbox/.gemini/antigravity-cli"
                  -v "$AGY_HOST_ROOT/config:/home/sandbox/.gemini/config")
 else
-    if $NO_CREDS; then
-        CLAUDE_HOST_DIR="${HOME}/.claude-codebox"
-    else
-        CLAUDE_HOST_DIR="${HOME}/.claude"
-    fi
+    CLAUDE_HOST_DIR="${HOME}/.claude${CRED_SUFFIX}"
     mkdir -p "$CLAUDE_HOST_DIR"
     CRED_MOUNTS=(-v "$CLAUDE_HOST_DIR:/home/sandbox/.claude")
-    if ! $NO_CREDS && [[ -f "${HOME}/.claude.json" ]]; then
+    if [[ -n "$PROFILE" ]]; then
+        # With CLAUDE_CONFIG_DIR set, Claude Code keeps .claude.json (account
+        # details, onboarding state) in the config dir instead of $HOME, so
+        # the profile keeps it too. The host's claude uses the same layout
+        # with CLAUDE_CONFIG_DIR=~/.claude-NAME. This -e comes after the
+        # forwarded env, and docker uses the last -e for a key.
+        ENV_ARGS+=(-e "CLAUDE_CONFIG_DIR=/home/sandbox/.claude")
+    elif ! $NO_CREDS && [[ -f "${HOME}/.claude.json" ]]; then
         CRED_MOUNTS+=(-v "${HOME}/.claude.json:/home/sandbox/.claude.json")
     fi
 fi

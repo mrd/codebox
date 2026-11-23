@@ -33,10 +33,11 @@ codebox [OPTIONS] [DIR] [-- ARGS...]
 | `-R`, `--force-rebuild` | Rebuild the Docker image(s) without the layer cache |
 | `--from IMAGE` | Build on `IMAGE` instead of `debian:trixie-slim`. The image needs `curl`, `bash` and `ca-certificates` |
 | `--no-credentials` | Mount a separate sandbox config directory instead of your real one (see [Credentials](#credentials)) |
+| `--profile NAME` | Mount the config directory of profile `NAME`, such as `~/.claude-NAME`, instead of your real one, and read `~/.config/codebox/env.NAME` (see [Profiles](#profiles)) |
 | `--mount HOST:CONTAINER` | Additional bind mount; repeatable. `:PATH` is shorthand for an identity mount (`:/data` = `/data:/data`), with options appended as `:/data:ro`. Also reads `CODEBOX_MOUNTS` from `.env.codebox` |
 | `--no-gitconfig` | Do not mount your `~/.gitconfig` into the container |
 | `--no-dockerfile` | Ignore the project's `Dockerfile.codebox` and run the base image instead |
-| `--no-user-config` | Do not read the user-wide env file, `~/.config/codebox/env` |
+| `--no-user-config` | Do not read the user-wide env file, `~/.config/codebox/env`, or the profile's env file, `~/.config/codebox/env.NAME` |
 | `--trust` | Use the project's `Dockerfile.codebox` and `.env.codebox` without the trust prompt (needed when there is no terminal, e.g. in scripts) |
 | `--allow-home` | Skip the confirmation prompt when `DIR` or a `--mount` host path is your home directory or an ancestor of it |
 | `--opencode` | Use [OpenCode 2](https://opencode.ai/v2/docs) instead of Claude Code |
@@ -153,6 +154,31 @@ Mounting the real directory gives the agent your OAuth tokens. It also lets the 
 - Set `ANTHROPIC_API_KEY` (`OPENAI_API_KEY` for Codex, `GEMINI_API_KEY` for Antigravity, see [Antigravity](#antigravity)).
 - For a Claude subscription without logging in, run `claude setup-token` on the host and set the token it prints as `CLAUDE_CODE_OAUTH_TOKEN`. Put it in your environment or in the user-wide env file, `~/.config/codebox/env`. A project's `.env.codebox` may not set it.
 
+### Profiles
+
+A profile keeps a separate login for each account. For example, you can keep your personal login in your real config directory (the default) and a work login in a profile named `work`:
+
+```bash
+codebox --profile work ~/src/work-project      # first run: log in with your work account
+codebox ~/src/personal-project                 # uses your real ~/.claude, as before
+```
+
+With `--profile NAME`, codebox mounts a directory named after the profile in place of your real one, and creates it on the first run:
+
+| Tool | With `--profile NAME` |
+|------|-----------------------|
+| Claude Code | `~/.claude-NAME` |
+| OpenCode | `~/.config/opencode-NAME` and `~/.local/share/opencode-NAME` |
+| Codex | `~/.codex-NAME` |
+| Polytoken | `~/.config/polytoken-NAME` and `~/.local/share/polytoken-NAME` |
+| Antigravity | `~/.gemini-NAME/antigravity-cli` and `~/.gemini-NAME/config` |
+
+Log in inside the container on the first run, and the login is kept in the profile's directory. For Claude Code, codebox also sets `CLAUDE_CONFIG_DIR`, so that Claude Code keeps `.claude.json` in `~/.claude-NAME` instead of your home directory. Claude Code on the host uses the same layout, so `CLAUDE_CONFIG_DIR=~/.claude-work claude` runs your host Claude Code with the work profile.
+
+If `~/.config/codebox/env.NAME` exists, codebox reads it after the user-wide env file, in the same format and without the refused-key check. Its values override the user-wide file's values, so it can set the profile's own `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`. An API key or token in your shell environment or in the user-wide env file is still forwarded to every profile, and the agent uses it in preference to the profile's login. Keep such keys in the per-profile env files when you use profiles.
+
+`NAME` may contain letters, digits, `.`, `_` and `-`. `--profile default` is the same as leaving out `--profile`. `--profile` cannot be combined with `--no-credentials`.
+
 ## Suspending with Ctrl-Z
 
 Ctrl-Z suspends the session and `fg` resumes it. The container keeps running while the session is suspended.
@@ -233,7 +259,7 @@ CODEBOX_MOUNTS=":/srv/data:ro ../shared:/shared"
 
 ## User-wide environment: `~/.config/codebox/env`
 
-`codebox` also reads `~/.config/codebox/env` (or `$XDG_CONFIG_HOME/codebox/env`) in the same format, before the project's `.env.codebox`. You own this file, so codebox uses it without a trust prompt, and it may set the keys that `.env.codebox` is refused. When both files set the same key, the project's value is used, unless the key is one of the refused keys. The mounts in `CODEBOX_MOUNTS` from both files are added together. This file is read by `codebox` only, not by `codebox-ts`, `codebox-tailclaude` or `codebox-web`. Pass `--no-user-config` to run without it.
+`codebox` also reads `~/.config/codebox/env` (or `$XDG_CONFIG_HOME/codebox/env`) in the same format, before the project's `.env.codebox`. You own this file, so codebox uses it without a trust prompt, and it may set the keys that `.env.codebox` is refused. When both files set the same key, the project's value is used, unless the key is one of the refused keys. The mounts in `CODEBOX_MOUNTS` from both files are added together. With `--profile NAME`, codebox then reads `~/.config/codebox/env.NAME` in the same way (see [Profiles](#profiles)). This file is read by `codebox` only, not by `codebox-ts`, `codebox-tailclaude` or `codebox-web`. Pass `--no-user-config` to run without it and without the profile's env file.
 
 ## Duplicate mounts
 
