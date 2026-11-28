@@ -177,6 +177,14 @@ Log in inside the container on the first run, and the login is kept in the profi
 
 If `~/.config/codebox/env.NAME` exists, codebox reads it after the user-wide env file, in the same format and without the refused-key check. Its values override the user-wide file's values, so it can set the profile's own `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`. An API key or token in your shell environment or in the user-wide env file is still forwarded to every profile, and the agent uses it in preference to the profile's login. Keep such keys in the per-profile env files when you use profiles.
 
+To make a project always use a profile, set `CODEBOX_PROFILE` in its `.env.codebox`:
+
+```sh
+CODEBOX_PROFILE=work
+```
+
+codebox then runs that project as if you had passed `--profile work`, and prints the profile it uses. `--profile NAME` on the command line overrides `CODEBOX_PROFILE`, so `--profile default` runs the project with your real config directory. With `--no-credentials`, codebox ignores `CODEBOX_PROFILE` and prints a warning. codebox does not pass `CODEBOX_PROFILE` to the container. Only `.env.codebox` can set it: codebox ignores it in the user-wide env file and in the profile env files.
+
 `NAME` may contain letters, digits, `.`, `_` and `-`. `--profile default` is the same as leaving out `--profile`. `--profile` cannot be combined with `--no-credentials`.
 
 ## Suspending with Ctrl-Z

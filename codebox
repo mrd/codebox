@@ -131,6 +131,10 @@
 #   token takes precedence over a login. --profile default is the same as no
 #   --profile. NAME may contain letters, digits, '.', '_' and '-'. --profile
 #   and --no-credentials are mutually exclusive.
+#   CODEBOX_PROFILE=NAME in .env.codebox selects profile NAME when --profile
+#   is not given; --profile on the command line overrides it, and
+#   --no-credentials makes codebox ignore it. Only .env.codebox can set it,
+#   and it is not forwarded to the container.
 #
 # Git config: ~/.gitconfig is mounted read-only into the container so that git
 #   operations (commit, etc.) use your host identity. Use --no-gitconfig to skip.
@@ -159,7 +163,8 @@
 #   POLYTOKEN_CONFIG_PATH) are refused since .env.codebox may come from an untrusted
 #   target directory; forwarded keys are printed before the container starts.
 #   CODEBOX_MOUNTS is treated as a space-separated list of HOST:CONTAINER mount
-#   specifications and is forwarded as extra bind mounts. The :PATH identity
+#   specifications and is forwarded as extra bind mounts. CODEBOX_PROFILE
+#   selects a profile (see Profiles above). The :PATH identity
 #   shorthand accepted by --mount works here too. Because a mount can expose
 #   any host path, codebox prompts before using a .env.codebox it has not
 #   seen before, the same way it does for Dockerfile.codebox (see below).
@@ -245,6 +250,7 @@ REBUILD=false
 NO_CACHE=false
 NO_CREDS=false
 PROFILE=""
+PROFILE_SRC=""
 NO_GITCONFIG=false
 NO_DOCKERFILE=false
 NO_USER_CONFIG=false
@@ -283,7 +289,7 @@ while [[ $# -gt 0 ]]; do
                              BASE_IMAGE="$2"; FROM_EXPLICIT=true; shift 2 ;;
         --no-credentials)    NO_CREDS=true; shift ;;
         --profile)           [[ $# -gt 1 ]] || { echo "error: --profile requires a NAME argument" >&2; exit 1; }
-                             PROFILE="$2"; shift 2 ;;
+                             PROFILE="$2"; PROFILE_SRC="--profile"; shift 2 ;;
         --no-gitconfig)      NO_GITCONFIG=true; shift ;;
         --no-dockerfile)     NO_DOCKERFILE=true; shift ;;
         --no-user-config)    NO_USER_CONFIG=true; shift ;;
@@ -359,14 +365,7 @@ if (( _agents > 1 )); then
 fi
 unset _agents _flag
 
-# The profile name becomes part of host paths, so it may not contain '/' or
-# start with '.'.
-[[ "$PROFILE" != "default" ]] || PROFILE=""
-if [[ -n "$PROFILE" && ! "$PROFILE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-    echo "error: --profile: invalid name '$PROFILE' (use letters, digits, '.', '_' and '-')" >&2
-    exit 1
-fi
-if [[ -n "$PROFILE" ]] && $NO_CREDS; then
+if [[ -n "$PROFILE_SRC" ]] && $NO_CREDS; then
     echo "error: --profile and --no-credentials are mutually exclusive" >&2
     exit 1
 fi
@@ -482,7 +481,6 @@ TRUST_STORE="${XDG_CONFIG_HOME:-$HOME/.config}/codebox/trusted"
 # User-wide environment file, loaded before the project's .env.codebox. It is
 # the user's own file, so it needs no trust prompt.
 USER_ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/codebox/env"
-PROFILE_ENV_FILE="${PROFILE:+$USER_ENV_FILE.$PROFILE}"
 require_trust() {
     local file="$1" desc="$2" key
     key="$(sha256sum "$file" | cut -d' ' -f1)  ${TARGET_DIR}"
@@ -515,6 +513,43 @@ if [[ -f "$TARGET_DIR/.env.codebox" ]]; then
         "  It sets environment variables for the agent and can add bind mounts
   (CODEBOX_MOUNTS) that expose any host path to the container."
 fi
+
+# CODEBOX_PROFILE in .env.codebox selects a profile when --profile is not
+# given, so that a project always runs with the same account. It is read here,
+# after the trust check, because the profile decides which env files are
+# loaded and which config directory is mounted. --profile and
+# --no-credentials on the command line take precedence over it.
+if [[ -z "$PROFILE_SRC" && -f "$TARGET_DIR/.env.codebox" ]]; then
+    while IFS='=' read -r _key _value || [[ -n "$_key" ]]; do
+        _key="${_key#"${_key%%[![:space:]]*}"}"
+        _key="${_key%"${_key##*[![:space:]]}"}"
+        [[ "$_key" == "CODEBOX_PROFILE" ]] || continue
+        _value="${_value#"${_value%%[![:space:]]*}"}"
+        _value="${_value%"${_value##*[![:space:]]}"}"
+        _value="${_value#\"}"; _value="${_value%\"}"
+        _value="${_value#\'}"; _value="${_value%\'}"
+        if $NO_CREDS; then
+            echo "warning: ignoring CODEBOX_PROFILE from .env.codebox because of --no-credentials" >&2
+        else
+            PROFILE="$_value"
+            PROFILE_SRC=".env.codebox"
+        fi
+        break
+    done < "$TARGET_DIR/.env.codebox"
+    unset _key _value
+fi
+
+# The profile name becomes part of host paths, so it may not contain '/' or
+# start with '.'.
+[[ "$PROFILE" != "default" ]] || PROFILE=""
+if [[ -n "$PROFILE" && ! "$PROFILE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    echo "error: $PROFILE_SRC: invalid profile name '$PROFILE' (use letters, digits, '.', '_' and '-')" >&2
+    exit 1
+fi
+if [[ -n "$PROFILE" && "$PROFILE_SRC" == ".env.codebox" ]]; then
+    echo "using profile '$PROFILE' from .env.codebox" >&2
+fi
+PROFILE_ENV_FILE="${PROFILE:+$USER_ENV_FILE.$PROFILE}"
 
 # Tailscale sidecar names. They depend only on DIR (and the node name also on
 # the agent), so a node keeps its name and state across runs. Two sessions in
@@ -1000,6 +1035,12 @@ load_env_file() {
             fi
         fi
         case "$key" in
+            CODEBOX_PROFILE)
+                # Read before the env files are loaded (see above). Only
+                # .env.codebox may set it, and it is not forwarded.
+                [[ "$label" == ".env.codebox" ]] ||
+                    echo "warning: ignoring 'CODEBOX_PROFILE' from $label (only .env.codebox can set it)" >&2
+                continue ;;
             TS_AUTH_KEY|TS_EXTRA_ARGS)
                 if $USE_TAILSCALE; then
                     echo "using '$key' from $label for the tailscale sidecar (not forwarded to the agent)" >&2
