@@ -228,8 +228,10 @@ ATTACH_PIDFILE=""
 ATTACH_ERRFILE=""
 CONTAINER_STARTED=false
 TS_STARTED=false
+DNS_SYNC_PID=""
 cleanup() {
     local f
+    [[ -z "$DNS_SYNC_PID" ]] || kill "$DNS_SYNC_PID" 2>/dev/null || true
     for f in "$TEMP_DOCKERFILE" "$ATTACH_PIDFILE" "$ATTACH_ERRFILE"; do
         [[ -z "$f" ]] || rm -f "$f"
     done
@@ -1467,6 +1469,54 @@ RUN_ARGS=(
 )
 
 CONTAINER_STARTED=true
+
+# DNS after a network change.
+#
+# On Docker's default bridge network, docker copies the host's nameservers
+# into the container's /etc/resolv.conf once, when it creates the container.
+# When the laptop sleeps and wakes up on another network, the host gets new
+# nameservers from DHCP but the container keeps the old ones, which the new
+# network often cannot reach (ISP resolvers refuse queries from outside their
+# network), so every name lookup in the session fails. With --tailscale the
+# agent shares the sidecar's resolv.conf, which has the same problem.
+#
+# host_dns prints the host's resolver settings the way docker would write
+# them: IPv4 nameservers only (the default bridge has no IPv6), loopback
+# nameservers left out, and systemd-resolved's upstream file used when
+# /etc/resolv.conf names only its 127.0.0.53 stub. It prints nothing when no
+# usable nameserver is left, which happens while the host is between networks.
+host_dns() {
+    local f out
+    for f in /etc/resolv.conf /run/systemd/resolve/resolv.conf; do
+        [[ -r "$f" ]] || continue
+        out="$(awk '
+            $1 == "nameserver" && $2 ~ /^[0-9.]+$/ && $2 !~ /^127\./ { print; ns = 1; next }
+            $1 == "search" || $1 == "domain" || $1 == "options" { print }
+            END { exit !ns }' "$f")" || continue
+        printf '%s\n' "$out"
+        return 0
+    done
+}
+
+# Runs in the background for the life of the session, including while it is
+# suspended with Ctrl-Z. When the host's resolver settings change, write them
+# into the container's /etc/resolv.conf. The file is a root-owned bind mount
+# that docker manages, so writing it needs root in the container but no
+# capabilities. `cat >` rewrites it in place, which keeps the bind mount.
+sync_dns() {
+    local last current
+    last="$(host_dns)"
+    while sleep 5; do
+        current="$(host_dns)"
+        [[ -n "$current" && "$current" != "$last" ]] || continue
+        if printf '%s\n' "$current" \
+            | docker exec -i -u 0 "$CONTAINER_NAME" sh -c 'cat > /etc/resolv.conf' 2>/dev/null; then
+            last="$current"
+        fi
+    done
+}
+sync_dns </dev/null >/dev/null 2>&1 &
+DNS_SYNC_PID=$!
 
 # Headless: no tty, so none of the attach and Ctrl-Z machinery below. The
 # client stays in the foreground with stdin attached (-i), so piped input
