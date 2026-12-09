@@ -268,7 +268,7 @@ CODEBOX_MOUNTS=":/srv/data:ro ../shared:/shared"
 
 ## User-wide environment: `~/.config/codebox/env`
 
-`codebox` also reads `~/.config/codebox/env` (or `$XDG_CONFIG_HOME/codebox/env`) in the same format, before the project's `.env.codebox`. You own this file, so codebox uses it without a trust prompt, and it may set the keys that `.env.codebox` is refused. When both files set the same key, the project's value is used, unless the key is one of the refused keys. The mounts in `CODEBOX_MOUNTS` from both files are added together. With `--profile NAME`, codebox then reads `~/.config/codebox/env.NAME` in the same way (see [Profiles](#profiles)). This file is read by `codebox` only, not by `codebox-ts`, `codebox-tailclaude` or `codebox-web`. Pass `--no-user-config` to run without it and without the profile's env file.
+`codebox` also reads `~/.config/codebox/env` (or `$XDG_CONFIG_HOME/codebox/env`) in the same format, before the project's `.env.codebox`. You own this file, so codebox uses it without a trust prompt, and it may set the keys that `.env.codebox` is refused. When both files set the same key, the project's value is used, unless the key is one of the refused keys. The mounts in `CODEBOX_MOUNTS` from both files are added together. With `--profile NAME`, codebox then reads `~/.config/codebox/env.NAME` in the same way (see [Profiles](#profiles)). This file is read by `codebox` only, not by `codebox-ts` or `codebox-tailclaude`. Pass `--no-user-config` to run without it and without the profile's env file.
 
 ## Duplicate mounts
 
@@ -320,4 +320,4 @@ Network access from the container is not restricted, so an agent can send your c
 
 ## Other scripts
 
-This repository also contains `codebox-ts`, `codebox-tailclaude` and `codebox-web`, which add Tailscale access to the container. They are experimental, are not covered by this README, and lack some of the fixes in `codebox`. `codebox --tailscale` replaces `codebox-tailclaude`, and `codebox --opencode --web` replaces `codebox-web`.
+This repository also contains `codebox-ts` and `codebox-tailclaude`, which add Tailscale access to the container. They are experimental, are not covered by this README, and lack some of the fixes in `codebox`. `codebox --tailscale` replaces `codebox-tailclaude`. `codebox --opencode --web` runs the OpenCode web UI, which the removed `codebox-web` script used to do.
