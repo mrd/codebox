@@ -1,3 +1,4 @@
+| `--web` | With `--opencode`, run the OpenCode web UI on the tailnet instead of the terminal UI (see [OpenCode web UI](#opencode-web-ui)) |
 # codebox
 
 Run Claude Code, OpenCode, OpenAI Codex, Google Antigravity or Polytoken in an isolated Docker container. Your project directory is mounted read-write, but the container has no access to the rest of your host filesystem.
@@ -300,10 +301,23 @@ With `--tailscale`, codebox starts a `tailscale/tailscale` container named `code
 TS_AUTH_KEY=tskey-auth-... codebox --tailscale --serve 3000 ~/src/myproject
 ```
 
+## OpenCode web UI
+
+`codebox --opencode --web` runs `opencode serve`, which serves the OpenCode web UI, in place of the OpenCode terminal UI, and publishes it on your tailnet with Tailscale Serve. It implies `--tailscale`, so the sidecar works as described in [Tailscale](#tailscale). Open `https://opencode-<hash>.<tailnet>.ts.net` from a tailnet device. HTTPS needs [HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) enabled for the tailnet. When they are not, codebox prints a warning and serves the web UI over HTTP at `http://opencode-<hash>` instead. Plain HTTP between tailnet devices is still encrypted by WireGuard, but browsers treat the page as insecure and turn off some features, such as clipboard access.
+
+- `opencode serve` listens on `localhost:4096` inside the container, so only Tailscale Serve reaches it.
+- The web UI asks for a password, with the username `opencode`. opencode prints a new password each time it starts, unless `OPENCODE_PASSWORD` is set in your environment or in the user-wide env file. `.env.codebox` may not set it, because a cloned repo would then know the password.
+- codebox stays in the foreground and shows the server's output. Ctrl-C stops the server and removes the sidecar.
+- Arguments after `--` are appended to `opencode serve`.
+
+```sh
+OPENCODE_PASSWORD=a-long-secret codebox --opencode --web ~/src/myproject
+```
+
 ## Security
 
 Network access from the container is not restricted, so an agent can send your code or anything else it can read to any server. The tools are installed by piping their install scripts into a shell, so the image build trusts claude.ai, opencode.ai, chatgpt.com, antigravity.google and get.polytoken.dev to serve the right scripts.
 
 ## Other scripts
 
-This repository also contains `codebox-ts`, `codebox-tailclaude` and `codebox-web`, which add Tailscale access to the container. They are experimental, are not covered by this README, and lack some of the fixes in `codebox`. `codebox --tailscale` replaces `codebox-tailclaude`.
+This repository also contains `codebox-ts`, `codebox-tailclaude` and `codebox-web`, which add Tailscale access to the container. They are experimental, are not covered by this README, and lack some of the fixes in `codebox`. `codebox --tailscale` replaces `codebox-tailclaude`, and `codebox --opencode --web` replaces `codebox-web`.

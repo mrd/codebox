@@ -3,6 +3,9 @@
 #
 # codebox-web - Run OpenCode web server in a Docker container with Tailscale,
 #               accessible from your tailnet.
+#
+# Deprecated: use `codebox --opencode --web` instead.
+#
 # Copyright (C) 2026 Matthew Danish
 #
 # This program is free software: you can redistribute it and/or modify

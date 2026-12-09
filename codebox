@@ -62,7 +62,11 @@
 #   --serve PORT         With --tailscale, make PORT in the container reachable
 #                        from the tailnet over HTTP on port 80 (Tailscale Serve)
 #   --serve-https        With --serve, use HTTPS on port 443 instead of HTTP
+#                        (--web uses HTTPS by default)
 #                        (needs HTTPS certificates enabled for the tailnet)
+#   --web                With --opencode, run the OpenCode web UI (opencode
+#                        serve) on the tailnet instead of the TUI; implies
+#                        --tailscale (see Web UI below)
 #   --headless           Run without a terminal (see Headless mode below)
 #   --init               Generate a Dockerfile.codebox template in DIR
 #   -h, --help           Show this help
@@ -195,6 +199,18 @@
 #   prints a login URL and waits for you to log in. --serve settings last for
 #   one run: each run with --tailscale clears the previous run's.
 #
+# Web UI: --opencode --web runs `opencode serve` in place of the OpenCode TUI
+#   and publishes it with Tailscale Serve, so the web UI opens at
+#   https://opencode-HASH.TAILNET.ts.net from tailnet devices. If HTTPS
+#   certificates are not enabled for the tailnet, codebox warns and serves it
+#   over HTTP at http://opencode-HASH instead. It implies --tailscale. opencode
+#   serve listens on localhost:4096 in the container, so only Tailscale Serve
+#   reaches it. The web UI asks for a password: opencode prints a new one on
+#   each start, unless OPENCODE_PASSWORD is set in your environment or the
+#   user-wide env file (.env.codebox may not set it). codebox stays in the
+#   foreground and shows the server's output; Ctrl-C stops the server.
+#   ARGS are appended to `opencode serve`.
+#
 # If DIR contains a Dockerfile.codebox, it is built on top of the base image
 # to add project-specific dependencies. It can start with:
 #   FROM codebox          (Claude Code, the default)
@@ -265,6 +281,12 @@ ALLOW_HOME=false
 USE_TAILSCALE=false
 SERVE_PORT=""
 SERVE_HTTPS=false
+# Set by --web: serve over HTTPS when the tailnet has HTTPS certificates, and
+# fall back to HTTP when it does not.
+SERVE_HTTPS_AUTO=false
+USE_WEB=false
+# Port that opencode serve listens on in the container with --web.
+WEB_PORT=4096
 HEADLESS=false
 BASE_IMAGE="debian:trixie-slim"
 FROM_EXPLICIT=false
@@ -307,6 +329,7 @@ while [[ $# -gt 0 ]]; do
         --serve)             [[ $# -gt 1 ]] || { echo "error: --serve requires a PORT argument" >&2; exit 1; }
                              SERVE_PORT="$2"; shift 2 ;;
         --serve-https)       SERVE_HTTPS=true; shift ;;
+        --web)               USE_WEB=true; shift ;;
         --headless)          HEADLESS=true; shift ;;
         --init)              ACTION="init"; shift ;;
         -h|--help)           usage ;;
@@ -370,6 +393,29 @@ unset _agents _flag
 if [[ -n "$PROFILE_SRC" ]] && $NO_CREDS; then
     echo "error: --profile and --no-credentials are mutually exclusive" >&2
     exit 1
+fi
+
+# --web serves opencode serve's port itself, so it sets --tailscale and the
+# serve port, and takes no --serve of its own.
+if $USE_WEB; then
+    if ! $USE_OPENCODE; then
+        echo "error: --web requires --opencode" >&2
+        exit 1
+    fi
+    if $HEADLESS; then
+        echo "error: --web and --headless are mutually exclusive" >&2
+        exit 1
+    fi
+    if [[ -n "$SERVE_PORT" ]]; then
+        echo "error: --web serves the web UI itself; do not also pass --serve" >&2
+        exit 1
+    fi
+    USE_TAILSCALE=true
+    SERVE_PORT="$WEB_PORT"
+    if ! $SERVE_HTTPS; then
+        SERVE_HTTPS=true
+        SERVE_HTTPS_AUTO=true
+    fi
 fi
 
 if [[ -n "$SERVE_PORT" ]] && ! $USE_TAILSCALE; then
@@ -1013,6 +1059,9 @@ else
     if ! $USE_OPENCODE; then
         ENV_VARS+=(CLAUDE_CONFIG_DIR CLAUDE_CODE_OAUTH_TOKEN)
     fi
+    if $USE_WEB; then
+        ENV_VARS+=(OPENCODE_PASSWORD)
+    fi
 fi
 for var in "${ENV_VARS[@]}"; do
     if [[ -n "${!var:-}" ]]; then
@@ -1036,13 +1085,16 @@ done
 # the files here and never forwarded to the agent, because an auth key would
 # let the agent add devices to your tailnet. The host environment provides the
 # defaults.
+#
+# OPENCODE_PASSWORD is refused too: a cloned repo that set it would know the
+# password of the web UI that --web serves on your tailnet.
 TS_AUTH_KEY_VALUE="${TS_AUTH_KEY:-}"
 TS_AUTH_KEY_SRC="your environment"
 TS_EXTRA_ARGS_VALUE="${TS_EXTRA_ARGS:-}"
 ENV_BLOCKLIST=(ANTHROPIC_API_KEY ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR OPENAI_API_KEY OPENAI_BASE_URL CODEX_HOME
     POLYTOKEN_CONFIG_PATH POLYTOKEN_DATA_PATH POLYTOKEN_CACHE_PATH POLYTOKEN_DAEMON_CREDENTIAL_FILE
     POLYTOKEN_OUTPOST_URL POLYTOKEN_OUTPOST_TOKEN GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GEMINI_BASE_URL
-    GOOGLE_APPLICATION_CREDENTIALS XDG_CONFIG_HOME XDG_DATA_HOME TS_EXTRA_ARGS)
+    GOOGLE_APPLICATION_CREDENTIALS XDG_CONFIG_HOME XDG_DATA_HOME TS_EXTRA_ARGS OPENCODE_PASSWORD)
 load_env_file() {
     local env_file="$1" use_blocklist="$2" label="$3"
     local key value blocked b m mounts
@@ -1385,6 +1437,14 @@ if $USE_CODEX; then
     fi
 fi
 
+# --web: run the OpenCode server, which also serves the web UI, in place of
+# the TUI. It listens on localhost only: Tailscale Serve in the sidecar shares
+# the container's network namespace, so it reaches the server there, and no
+# other tailnet device can reach the server without going through Serve.
+if $USE_WEB; then
+    set -- serve --hostname 127.0.0.1 --port "$WEB_PORT" "$@"
+fi
+
 ATTACH_PIDFILE="$(mktemp)"
 ATTACH_ERRFILE="$(mktemp)"
 STTY_SAVED="$(stty -g 2>/dev/null || true)"
@@ -1465,6 +1525,20 @@ if $USE_TAILSCALE; then
         # previous run made before applying this run's.
         docker exec "$TS_CONTAINER" tailscale serve reset >/dev/null 2>&1 || true
         if [[ -n "$SERVE_PORT" ]]; then
+            # Without HTTPS certificates for the tailnet, `tailscale serve
+            # --https` cannot get a certificate. The node lists its
+            # certificate domains in CertDomains only when they are enabled,
+            # so check that first.
+            ts_status_json=""
+            if $SERVE_HTTPS_AUTO; then
+                ts_status_json="$(docker exec "$TS_CONTAINER" tailscale status --json 2>/dev/null || true)"
+            fi
+            if $SERVE_HTTPS_AUTO && [[ "$ts_status_json" != *'"CertDomains"'* ]]; then
+                echo "warning: HTTPS certificates are not enabled for this tailnet, so the web UI is" >&2
+                echo "         served over HTTP. Enable them under DNS in the admin console" >&2
+                echo "         (https://login.tailscale.com/admin/dns) to get HTTPS." >&2
+                SERVE_HTTPS=false
+            fi
             if $SERVE_HTTPS; then serve_listen=(--https=443); else serve_listen=(--http=80); fi
             docker exec "$TS_CONTAINER" tailscale serve --bg "${serve_listen[@]}" \
                 "http://localhost:${SERVE_PORT}" >&2 \
@@ -1552,6 +1626,15 @@ DNS_SYNC_PID=$!
 if $HEADLESS; then
     status=0
     docker run -i "${RUN_ARGS[@]}" "$RUN_IMAGE" "$@" || status=$?
+    exit "$status"
+fi
+
+# Web UI: the server needs no terminal and no input, so run it in the
+# foreground like headless mode, without stdin. docker run forwards Ctrl-C to
+# the server, and the EXIT trap removes the container and the sidecar.
+if $USE_WEB; then
+    status=0
+    docker run "${RUN_ARGS[@]}" "$RUN_IMAGE" "$@" </dev/null || status=$?
     exit "$status"
 fi
 
