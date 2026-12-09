@@ -453,6 +453,11 @@ if [[ "$ACTION" == "init" ]]; then
 #   ARG USER_ID
 #   ARG GROUP_ID
 #   RUN chown -R \$USER_ID:\$GROUP_ID /opt/android-sdk
+#
+# RUN steps run as root with HOME=/home/sandbox, so anything they write under
+# HOME (~/.cache, ~/.local) is owned by root and the container user cannot
+# write to it. Install tools to /usr/local or /opt instead. HOME is not kept
+# between container runs, so files written there at run time are also lost.
 
 # Install system packages
 # RUN apt-get update && apt-get install -y --no-install-recommends \\
@@ -460,12 +465,25 @@ if [[ "$ACTION" == "init" ]]; then
 #     && rm -rf /var/lib/apt/lists/*
 
 # Install language runtimes (examples):
-# RUN curl -fsSL https://astral.sh/uv/install.sh | sh
 # RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs
+#
+# uv with a Python interpreter in /opt. --no-cache keeps the root-run install
+# out of ~/.cache/uv, and --no-bin stops it symlinking into ~/.local/bin.
+# UV_PROJECT_ENVIRONMENT keeps the container's venv apart from a .venv made on
+# the host, because a venv's python symlink points at an interpreter path that
+# exists on only one of the two. UV_LINK_MODE=copy avoids a hardlink warning,
+# because the uv cache and the mounted project are on different filesystems.
+# COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+# ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
+# RUN uv --no-cache python install --no-bin 3.12 && chmod -R a+rX /opt/uv-python
+# ENV UV_PYTHON_DOWNLOADS=never \\
+#     UV_PYTHON_PREFERENCE=only-managed \\
+#     UV_PROJECT_ENVIRONMENT=.venv-codebox \\
+#     UV_LINK_MODE=copy
 
-# Install project dependencies (examples):
-# RUN uv sync
-# RUN npm install
+# Project dependencies: the project directory is mounted over the image at run
+# time and is not copied in during the build, so install them from inside the
+# container (uv sync, npm install), not with RUN.
 DOCKERFILE
     echo "Wrote $DOCKERFILE" >&2
     exit 0
@@ -578,6 +596,12 @@ $NO_CACHE && CACHE_ARG=(--no-cache)
 
 # Build base image if missing or rebuild requested
 BASE_IMAGE_NAME="${IMAGE_NAME}${BASE_TAG_SUFFIX}"
+# Every base image creates ~/.cache world-writable before the agent's installer
+# runs. The installers run as root, so otherwise the Claude installer creates
+# ~/.cache (to hold ~/.cache/claude) owned by root, and tools that the container
+# user runs cannot make their own cache there: uv sync fails with "failed to
+# create directory '/home/sandbox/.cache/uv': Permission denied", and Mesa
+# disables its shader cache.
 if ! $USE_OPENCODE && ! $USE_CODEX && ! $USE_POLYTOKEN && ! $USE_ANTIGRAVITY && { $REBUILD || ! docker image inspect "$BASE_IMAGE_NAME" &>/dev/null; }; then
     echo "Building $BASE_IMAGE_NAME..." >&2
     docker build "${CACHE_ARG[@]}" \
@@ -591,8 +615,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /home/sandbox \
-    && chmod 777 /home/sandbox
+    && mkdir -p /home/sandbox/.cache \
+    && chmod 777 /home/sandbox /home/sandbox/.cache
 
 ENV HOME=/home/sandbox
 ENV PATH="/home/sandbox/.local/bin:$PATH"
@@ -650,8 +674,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /home/sandbox \
-    && chmod 777 /home/sandbox
+    && mkdir -p /home/sandbox/.cache \
+    && chmod 777 /home/sandbox /home/sandbox/.cache
 
 ENV HOME=/home/sandbox
 ENV PATH="/home/sandbox/.local/bin:$PATH"
@@ -678,8 +702,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /home/sandbox \
-    && chmod 777 /home/sandbox
+    && mkdir -p /home/sandbox/.cache \
+    && chmod 777 /home/sandbox /home/sandbox/.cache
 
 ENV HOME=/home/sandbox
 ENV PATH="/home/sandbox/.local/bin:$PATH"
@@ -781,8 +805,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /home/sandbox \
-    && chmod 777 /home/sandbox
+    && mkdir -p /home/sandbox/.cache \
+    && chmod 777 /home/sandbox /home/sandbox/.cache
 
 ENV HOME=/home/sandbox
 ENV PATH="/home/sandbox/.local/bin:$PATH"
@@ -803,8 +827,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /home/sandbox \
-    && chmod 777 /home/sandbox
+    && mkdir -p /home/sandbox/.cache \
+    && chmod 777 /home/sandbox /home/sandbox/.cache
 
 ENV HOME=/home/sandbox
 ENV PATH="/home/sandbox/.local/bin:$PATH"
@@ -848,8 +872,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /home/sandbox \
-    && chmod 777 /home/sandbox
+    && mkdir -p /home/sandbox/.cache \
+    && chmod 777 /home/sandbox /home/sandbox/.cache
 
 ENV HOME=/home/sandbox
 ENV PATH="/home/sandbox/.local/bin:$PATH"
