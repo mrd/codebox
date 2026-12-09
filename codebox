@@ -909,10 +909,12 @@ if ! $NO_DOCKERFILE && [[ -f "$PROJECT_DOCKERFILE" ]]; then
         #   - Dockerfile.codebox has no FROM line (what --init writes, and what
         #     the template documents): prepend one naming the codebox base image
         #     that was just built, since docker needs a build stage.
-        #   - It has a FROM line and a non-default base image is in use (--from,
-        #     or a third-party FROM that was built into the codebox base above):
-        #     rewrite the first FROM line to name the actual codebox base image
-        #     so the project layers compose correctly.
+        #   - It has a FROM line: rewrite the first FROM line to name the
+        #     codebox base image that was just built. That is the image for
+        #     --from, or the third-party FROM built into a codebox base above.
+        #     It is also needed when the FROM line names the codebox base of
+        #     another agent: a "FROM codebox" run with --opencode would
+        #     otherwise build on the Claude Code image and run Claude.
         #     Only the image name is replaced, so flags such as --platform and
         #     an "AS stage" suffix are kept.
         # The EXIT trap (cleanup) removes the temporary Dockerfile, even when
@@ -923,7 +925,7 @@ if ! $NO_DOCKERFILE && [[ -f "$PROJECT_DOCKERFILE" ]]; then
             { printf 'FROM %s\n' "$BASE_IMAGE_NAME"; cat "$PROJECT_DOCKERFILE"; } \
                 > "$TEMP_DOCKERFILE"
             EFFECTIVE_DOCKERFILE="$TEMP_DOCKERFILE"
-        elif [[ "$BASE_IMAGE_NAME" != "$IMAGE_NAME" ]]; then
+        else
             TEMP_DOCKERFILE="$(mktemp --suffix=.dockerfile)"
             awk -v img="$BASE_IMAGE_NAME" '
                 done || tolower($1) != "from" { print; next }
