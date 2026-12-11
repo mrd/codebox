@@ -513,12 +513,23 @@ if [[ "$ACTION" == "init" ]]; then
 # Install language runtimes (examples):
 # RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs
 #
-# uv with a Python interpreter in /opt. --no-cache keeps the root-run install
-# out of ~/.cache/uv, and --no-bin stops it symlinking into ~/.local/bin.
-# UV_PROJECT_ENVIRONMENT keeps the container's venv apart from a .venv made on
-# the host, because a venv's python symlink points at an interpreter path that
-# exists on only one of the two. UV_LINK_MODE=copy avoids a hardlink warning,
-# because the uv cache and the mounted project are on different filesystems.
+# uv. Never let uv create, sync or delete the project's .venv: the project
+# directory is mounted from the host, so that .venv belongs to the host and
+# its python symlink points at a host path.
+#
+# If the container already shares a uv directory <D> (UV_CACHE_DIR is
+# <D>/cache, UV_PYTHON_INSTALL_DIR is <D>/python, and <D>/envs exists), install
+# only the uv binary and put the venv in <D>/envs/<project>. Keep the cache as
+# set, and do not set UV_LINK_MODE=copy: uv hardlinks venv files to the cache
+# only when both are inside that one mount, and a "Failed to hardlink files"
+# warning means the venv is outside <D>.
+# COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+# ENV UV_PROJECT_ENVIRONMENT=<D>/envs/<project>
+#
+# Otherwise, install the interpreter in /opt. --no-cache keeps the root-run
+# install out of ~/.cache/uv, and --no-bin stops it symlinking into
+# ~/.local/bin. UV_LINK_MODE=copy avoids the hardlink warning, because the uv
+# cache and the mounted project are on different filesystems.
 # COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 # ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
 # RUN uv --no-cache python install --no-bin 3.12 && chmod -R a+rX /opt/uv-python
@@ -526,6 +537,10 @@ if [[ "$ACTION" == "init" ]]; then
 #     UV_PYTHON_PREFERENCE=only-managed \\
 #     UV_PROJECT_ENVIRONMENT=.venv-codebox \\
 #     UV_LINK_MODE=copy
+#
+# The container has no GPU. For torch, install the CPU build from
+# https://download.pytorch.org/whl/cpu. If the venv then differs from uv.lock,
+# set UV_NO_SYNC=1, or "uv run" syncs the venv back to the locked GPU build.
 
 # Project dependencies: the project directory is mounted over the image at run
 # time and is not copied in during the build, so install them from inside the
