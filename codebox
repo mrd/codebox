@@ -834,7 +834,7 @@ if ! $NO_DOCKERFILE && [[ -f "$PROJECT_DOCKERFILE" ]]; then
                 docker build "${CACHE_ARG[@]}" \
                     --build-arg "BASE_IMAGE=$BASE_IMAGE" \
                     -t "$BASE_IMAGE_NAME" - <<'DOCKERFILE'
-ARG BASE_IMAGE
+ARG BASE_IMAGE=debian:trixie-slim
 FROM ${BASE_IMAGE}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -858,7 +858,7 @@ DOCKERFILE
                 docker build "${CACHE_ARG[@]}" \
                     --build-arg "BASE_IMAGE=$BASE_IMAGE" \
                     -t "$BASE_IMAGE_NAME" - <<'DOCKERFILE'
-ARG BASE_IMAGE
+ARG BASE_IMAGE=debian:trixie-slim
 FROM ${BASE_IMAGE}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -880,7 +880,7 @@ DOCKERFILE
                 docker build "${CACHE_ARG[@]}" \
                     --build-arg "BASE_IMAGE=$BASE_IMAGE" \
                     -t "$BASE_IMAGE_NAME" - <<'DOCKERFILE'
-ARG BASE_IMAGE
+ARG BASE_IMAGE=debian:trixie-slim
 FROM ${BASE_IMAGE}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -903,7 +903,7 @@ DOCKERFILE
                 docker build "${CACHE_ARG[@]}" \
                     --build-arg "BASE_IMAGE=$BASE_IMAGE" \
                     -t "$BASE_IMAGE_NAME" - <<'DOCKERFILE'
-ARG BASE_IMAGE
+ARG BASE_IMAGE=debian:trixie-slim
 FROM ${BASE_IMAGE}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -925,7 +925,7 @@ DOCKERFILE
                 docker build "${CACHE_ARG[@]}" \
                     --build-arg "BASE_IMAGE=$BASE_IMAGE" \
                     -t "$BASE_IMAGE_NAME" - <<'DOCKERFILE'
-ARG BASE_IMAGE
+ARG BASE_IMAGE=debian:trixie-slim
 FROM ${BASE_IMAGE}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
